@@ -51,7 +51,6 @@ tr.danger .creu-buida{background:#fff4f6;color:#79616a;border-color:#a78c94}
 .botons button:disabled{opacity:.42}
 tr.danger>*{background:#ffe3e8;color:#86182a}
 #identificacio{margin-bottom:.75rem}
-.summary{margin:1rem 0 .4rem;color:var(--muted)}
 #status{min-height:1.6rem;margin:.5rem 0;color:var(--muted)}
 #status.error{color:var(--red);font-weight:650}
 .table{overflow-x:auto;background:var(--paper);border:1px solid var(--line);border-radius:.9rem}
@@ -59,7 +58,6 @@ table{width:100%;border-collapse:collapse;text-align:left}
 th,td{padding:.62rem;border-bottom:1px solid var(--line)}
 thead th{background:#e6efeb;color:#254443;font-size:.85rem}
 tbody tr:last-child>*{border-bottom:0}tbody th{min-width:130px}thead th:not(:first-child),td{text-align:center}
-.group{display:block;color:var(--muted);font-size:.8rem;font-weight:500}
 .danger{background:#fff0f2;color:#8e1328}.danger .group{color:#8e1328}
 .total{font-variant-numeric:tabular-nums;font-weight:750}
 .empty{padding:1rem}
@@ -71,7 +69,7 @@ tbody tr:last-child>*{border-bottom:0}tbody th{min-width:130px}thead th:not(:fir
 <main>
 <form id="identificacio" class="controls">
   <label>Correu XTEC
-    <input id="correu" type="email" placeholder="nomusuari@xtec.cat" autocomplete="email" maxlength="254" required>
+    <input id="correu" type="email" placeholder="nom_usuari@xtec.cat" autocomplete="email" maxlength="254" required>
   </label>
   <button type="submit" id="desaCorreu">Desa el correu</button>
 </form>
@@ -86,18 +84,15 @@ tbody tr:last-child>*{border-bottom:0}tbody th{min-width:130px}thead th:not(:fir
 <div class="controls" id="filtres" hidden>
   <label>Data del pati<input type="date" id="data"></label>
   <button id="actual">Cicle actual</button>
-  <label>Grup<select id="grup"><option value="">Tots</option></select></label>
   <label>Cerca alumne<input type="search" id="cerca" placeholder="Nom o cognoms"></label>
   <button id="refresca">Actualitza</button>
 </div>
-<p class="summary" id="resum"></p>
 <p id="status" role="status" aria-live="polite"></p>
 <div class="table" id="resultats" aria-label="Resultats"></div>
 </main>
 <script>
 const el = id => document.getElementById(id);
 let vista, ocupat = false, mode = 'registre', error = '';
-const diaCurt = data => data.slice(8, 10) + '/' + data.slice(5, 7) + '/' + data.slice(0, 4);
 const normalitza = text => text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
 // Si Google et dona un altre /exec en publicar, substitueix aquesta adreça.
@@ -157,7 +152,7 @@ el('identificacio').onsubmit = esdeveniment => {
 
   const nouCorreu = el('correu').value.trim().toLowerCase();
   if (!correuValid(nouCorreu)) {
-    el('correu').setCustomValidity('Escriu un correu amb el format nomusuari@xtec.cat.');
+    el('correu').setCustomValidity('Escriu un correu amb el format nom_usuari@xtec.cat.');
     el('correu').reportValidity();
     return;
   }
@@ -182,10 +177,6 @@ async function carrega(nom, args) {
   try {
     vista = await rpc(nom, ...args, correu);
     el('data').value = vista.data;
-    const grup = el('grup').value;
-    const grups = [...new Set(vista.alumnes.map(a => a.grup).filter(Boolean))].sort();
-    el('grup').replaceChildren(new Option('Tots', ''), ...grups.map(g => new Option(g, g)));
-    if (grups.includes(grup)) el('grup').value = grup;
   } catch (e) {
     error = e.message || String(e);
     if (nom === 'desar') {
@@ -234,6 +225,7 @@ function dibuixaCreus(nom, quantitat) {
 
 function dibuixa() {
   const esPati = mode === 'pati';
+  el('identificacio').hidden = Boolean(correu);
   el('correu').disabled = ocupat;
   el('desaCorreu').disabled = ocupat;
   for (const id of ['registre', 'pati', 'data', 'actual', 'refresca']) el(id).disabled = ocupat;
@@ -248,16 +240,11 @@ function dibuixa() {
   el('filtres').hidden = !vista;
   el('resultats').hidden = !vista;
   if (!vista) {
-    el('resum').textContent = '';
     el('resultats').replaceChildren();
     return;
   }
-  el('resum').textContent = vista.professor + ' · Pati del ' + diaCurt(vista.data) + ' · Cicle del ' +
-    diaCurt(vista.anterior) + ' al ' + diaCurt(vista.data) + ' · Llindar de ' +
-    vista.llindar + (vista.llindar === 1 ? ' falta' : ' faltes');
-  const grup = el('grup').value;
   const cerca = normalitza(el('cerca').value.trim());
-  let alumnes = vista.alumnes.filter(a => (!grup || grup === a.grup) && normalitza(a.nom).includes(cerca))
+  let alumnes = vista.alumnes.filter(a => normalitza(a.nom).includes(cerca))
     .map(a => {
       const valors = vista.acumulats[a.id];
       const categories = Array.isArray(valors) ? valors : [0, 0, 0, 0];
@@ -266,11 +253,8 @@ function dibuixa() {
   if (esPati) alumnes = alumnes.filter(a => a.total >= vista.llindar);
   const taula = el('resultats');
   taula.replaceChildren();
-  if (esPati && !ocupat && !error) el('status').textContent =
-    alumnes.length + (alumnes.length === 1 ? ' alumne ha' : ' alumnes han') +
-    ' arribat al llindar per al pati del ' + diaCurt(vista.data) + (grup || cerca ? ' amb els filtres actuals.' : '.');
   if (!alumnes.length) {
-    taula.append(node('p', esPati ? 'Cap alumne al llindar amb els filtres actuals.' : 'No hi ha alumnes amb aquests filtres.', 'empty'));
+    taula.append(node('p', esPati ? 'Cap alumne a la llista del pati.' : 'No hi ha alumnes amb aquests filtres.', 'empty'));
     return;
   }
   const nomsProposats = ['Aixecar-se sense permís', 'Fer sorolls', 'Interrompre la classe', 'Parlar fora de torn'];
@@ -290,7 +274,6 @@ function dibuixa() {
     const fila = node('tr', undefined, a.total >= vista.llindar ? 'danger' : '');
     const alumne = node('th', a.nom);
     alumne.scope = 'row';
-    if (a.grup) alumne.append(node('span', a.grup, 'group'));
     fila.append(alumne);
     nomsCategories.forEach((nom, categoria) => {
       const td = node('td', undefined, 'categoria-faltes');
@@ -338,7 +321,6 @@ function refrescaDataVisible() {
 window.addEventListener('focus', refrescaDataVisible);
 window.setInterval(refrescaDataVisible, 30000);
 el('data').onchange = () => el('data').value ? carrega('llegir', [el('data').value]) : actual();
-el('grup').onchange = dibuixa;
 el('cerca').oninput = dibuixa;
 el('reintenta').onclick = actual;
 actual();
