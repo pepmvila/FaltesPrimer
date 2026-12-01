@@ -2,6 +2,7 @@
 <html lang="ca">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <base target="_top">
 <style>
@@ -22,8 +23,18 @@ button:disabled{opacity:.55;cursor:wait}button:focus-visible,input:focus-visible
 .controls{padding:1rem;background:#fff;border:1px solid var(--line);border-radius:.9rem}
 label{display:grid;gap:.18rem;font-size:.85rem;font-weight:650;color:var(--muted)}
 #sessio{margin-bottom:1rem}
-.creus,.botons{display:flex;justify-content:center;flex-wrap:wrap;gap:.3rem}
-.creus{min-height:1.55rem;font-size:1.2rem;font-weight:800}
+.botons,.creus-principals,.creus-extres{
+  display:flex;justify-content:center;align-items:center;gap:.3rem
+}
+.creus-principals .creu{
+  display:grid;place-items:center;width:1.65rem;height:1.65rem;
+  font-size:1.15rem;font-weight:800;line-height:1
+}
+.creu-buida{color:#5c716c;border:1px dashed #82948d;border-radius:.3rem}
+.creu-marcada{color:#a11632}
+.creus-extres{flex-wrap:wrap;max-width:8rem;margin:.18rem auto 0;gap:.08rem .3rem}
+.creus-extres .creu{font-size:.77rem;font-weight:800;line-height:1}
+tr.danger .creu-buida{color:#725a61;border-color:#967a83}
 .botons{margin-top:.25rem}
 .botons button{min-width:44px;padding:.2rem;font-size:1.15rem}
 table{min-width:635px}
@@ -43,7 +54,6 @@ tbody tr:last-child>*{border-bottom:0}tbody th{min-width:130px}thead th:not(:fir
 .empty{padding:1rem}
 [hidden]{display:none!important}
 </style>
-<script src="https://accounts.google.com/gsi/client" defer></script>
 </head>
 <body>
 <header><h1>Registre de faltes</h1><p>Tres classes abans del pati i les tres últimes del dia lectiu anterior.</p></header>
@@ -55,7 +65,9 @@ tbody tr:last-child>*{border-bottom:0}tbody th{min-width:130px}thead th:not(:fir
   <button type="submit" id="desaCorreu">Desa el correu</button>
 </form>
 
-<div class="controls" id="sessio"><button id="connecta">Connecta amb Google Sheets</button><button id="reintenta" hidden>Torna a carregar el registre</button><button id="surt" hidden>Surt del registre</button></div>
+<div class="controls" id="sessio" hidden>
+  <button id="reintenta">Torna a carregar el registre</button>
+</div>
 <nav id="vistes" hidden aria-label="Vistes">
   <button id="registre" aria-pressed="true">Posar creus</button>
   <button id="pati" aria-pressed="false">Llista del pati</button>
@@ -77,99 +89,42 @@ let vista, ocupat = false, mode = 'registre', error = '';
 const diaCurt = data => data.slice(8, 10) + '/' + data.slice(5, 7);
 const normalitza = text => text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
-// Omple aquests dos valors abans de publicar el fitxer.
-const CLIENT_OAUTH = 'ENGANXA_ID_CLIENT_OAUTH';
-const ID_IMPLEMENTACIO_API = 'ENGANXA_ID_IMPLEMENTACIO_API';
-const SCOPES = 'https://www.googleapis.com/auth/spreadsheets';
+// Si Google et dona un altre /exec en publicar, substitueix aquesta adreça.
+const URL_REGISTRE = 'https://script.google.com/macros/s/AKfycbw2waSwG0ZQpii0rC-n7-NB4e0cLLl4Wr6zgVMvJQztUtkcu-fIFMrhg9I5I4e_wLxuqQ/exec';
+const CLAU_SESSIO = 'registre-faltes.acces';
+const accesEnllac = new URLSearchParams(location.hash.slice(1)).get('acces') || '';
+const formatAcces = /^[a-f0-9]{64}$/i;
+let acces = formatAcces.test(accesEnllac) ? accesEnllac : '';
 
-let token = '';
-let caducitat = 0;
-let autoritzant = false;
-
-function connecta() {
-  error = '';
-  if (CLIENT_OAUTH.startsWith('ENGANXA_') || ID_IMPLEMENTACIO_API.startsWith('ENGANXA_')) {
-    error = 'Falten l’ID del client OAuth i l’ID de la implementació API. Revisa la configuració.';
-    dibuixa();
-    return;
+try {
+  if (acces) {
+    sessionStorage.setItem(CLAU_SESSIO, acces);
+  } else {
+    const anterior = sessionStorage.getItem(CLAU_SESSIO) || '';
+    if (formatAcces.test(anterior)) acces = anterior;
   }
-  if (!window.google?.accounts?.oauth2) {
-    error = 'No s’ha pogut carregar l’accés de Google. Torna a carregar la pàgina.';
-    dibuixa();
-    return;
-  }
-  const falla = missatge => {
-    autoritzant = false;
-    error = missatge;
-    dibuixa();
-  };
-  autoritzant = true;
-  dibuixa();
-
-  try {
-    const client = google.accounts.oauth2.initTokenClient({
-      client_id: CLIENT_OAUTH,
-      scope: SCOPES,
-      include_granted_scopes: false,
-      callback: resposta => {
-        if (resposta.error || !resposta.access_token ||
-            !google.accounts.oauth2.hasGrantedAllScopes(resposta, ...SCOPES.split(' '))) {
-          falla('Cal autoritzar l’accés a Google Sheets.');
-          return;
-        }
-        token = resposta.access_token;
-        caducitat = Date.now() + Number(resposta.expires_in) * 1000;
-        autoritzant = false;
-        actual();
-      },
-      error_callback: () => falla('No s’ha completat l’accés amb Google. Torna-ho a provar.')
-    });
-    client.requestAccessToken({ prompt: 'select_account' });
-  } catch {
-    falla('No s’ha pogut iniciar l’accés amb Google. Revisa el client OAuth i l’origen autoritzat.');
-  }
-}
-
-function surt() {
-  token = '';
-  caducitat = 0;
-  vista = undefined;
-  error = '';
-  el('data').value = '';
-  el('cerca').value = '';
-  el('grup').replaceChildren(new Option('Tots', ''));
-  dibuixa();
+} catch {
+  // L’enllaç continua funcionant a la pàgina encara que el navegador bloquegi l’emmagatzematge.
 }
 
 async function rpc(nom, ...args) {
-  if (!token || Date.now() >= caducitat) {
-    surt();
-    throw new Error('La sessió ha caducat. Torna a connectar-te amb Google.');
-  }
+  const dades = nom === 'llegir'
+    ? { accio: nom, data: args[0], correu: args[1] }
+    : { accio: nom, data: args[0], id: args[1], categoria: args[2], canvi: args[3], correu: args[4] };
 
-  const url = 'https://script.googleapis.com/v1/scripts/' +
-    encodeURIComponent(ID_IMPLEMENTACIO_API) + ':run';
-  const resposta = await fetch(url, {
+  const resposta = await fetch(URL_REGISTRE, {
     method: 'POST',
     credentials: 'omit',
-    headers: {
-      Authorization: 'Bearer ' + token,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({ function: nom, parameters: args, devMode: false })
+    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+    body: JSON.stringify({ ...dades, acces })
   });
 
-  if (resposta.status === 401) {
-    surt();
-    throw new Error('Google ha rebutjat la sessió. Torna a connectar-te.');
+  if (!resposta.ok) throw new Error('No s’ha pogut connectar amb el registre.');
+  const resultat = await resposta.json();
+  if (!resultat.ok || !resultat.vista) {
+    throw new Error(resultat.error || 'El registre no ha retornat cap resultat.');
   }
-
-  const dades = await resposta.json();
-  if (!resposta.ok || dades.error || !dades.response?.result) {
-    throw new Error(dades.error?.details?.[0]?.errorMessage ||
-      dades.error?.message || 'Google no ha retornat el registre.');
-  }
-  return dades.response.result;
+  return resultat.vista;
 }
 
 const CLAU_CORREU = 'registre-faltes.correu-xtec';
@@ -222,7 +177,7 @@ async function carrega(nom, args) {
     if (grups.includes(grup)) el('grup').value = grup;
   } catch (e) {
     error = e.message || String(e);
-    if (nom === 'desar' && token) {
+    if (nom === 'desar') {
       error += ' Actualitza la taula abans de tornar a prémer el botó.';
     }
     if (vista) el('data').value = vista.data;
@@ -239,6 +194,33 @@ function node(tag, text, classe) {
   return element;
 }
 
+function dibuixaCreus(nom, quantitat) {
+  const creus = node('div', undefined, 'creus');
+  creus.setAttribute('role', 'img');
+  creus.setAttribute('aria-label',
+    nom + ': ' + quantitat + (quantitat === 1 ? ' falta' : ' faltes'));
+
+  const principals = node('div', undefined, 'creus-principals');
+  principals.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 3; i++) {
+    const marcada = i < quantitat;
+    principals.append(node('span', marcada ? '✕' : '×',
+      marcada ? 'creu creu-marcada' : 'creu creu-buida'));
+  }
+  creus.append(principals);
+
+  if (quantitat > 3) {
+    const extres = node('div', undefined, 'creus-extres');
+    extres.setAttribute('aria-hidden', 'true');
+    for (let i = 3; i < quantitat; i++) {
+      extres.append(node('span', '✕', 'creu creu-marcada'));
+    }
+    creus.append(extres);
+  }
+
+  return creus;
+}
+
 function dibuixa() {
   const esPati = mode === 'pati';
   el('correu').disabled = ocupat;
@@ -248,13 +230,9 @@ function dibuixa() {
   el('pati').setAttribute('aria-pressed', esPati);
   el('actual').textContent = esPati ? 'Pati actual' : 'Cicle actual';
   el('status').classList.toggle('error', Boolean(error));
-  el('status').textContent = error || (ocupat ? 'Connectant amb el full…' : '');
-  el('connecta').disabled = autoritzant || ocupat || !correu;
-  el('connecta').hidden = Boolean(token);
-  el('surt').hidden = !token;
-  el('reintenta').hidden = !token || !correu || Boolean(vista);
-  el('reintenta').disabled = ocupat;
-  el('surt').disabled = ocupat;
+  el('status').textContent = error || (ocupat ? 'Connectant amb el full…' :
+    !acces ? 'Obre l’enllaç privat del professorat per veure el registre.' : '');
+  el('sessio').hidden = !acces || !correu || Boolean(vista) || ocupat;
   el('vistes').hidden = !vista;
   el('filtres').hidden = !vista;
   el('resultats').hidden = !vista;
@@ -304,16 +282,7 @@ function dibuixa() {
     fila.append(alumne);
     nomsCategories.forEach((nom, categoria) => {
       const td = node('td');
-      const quantitat = a.categories[categoria];
-      const creus = node('div', undefined, 'creus');
-      creus.setAttribute('role', 'img');
-      creus.setAttribute('aria-label', nom + ': ' + quantitat + ' faltes');
-      for (let i = 0; i < quantitat; i++) {
-        const creu = node('span', '✕');
-        creu.setAttribute('aria-hidden', 'true');
-        creus.append(creu);
-      }
-      td.append(creus);
+      td.append(dibuixaCreus(nom, a.categories[categoria]));
       if (!esPati) {
         const botons = node('div', undefined, 'botons');
         for (const canvi of [1, -1]) {
@@ -341,7 +310,7 @@ function canviaMode(nou) {
   actual();
 }
 function actual() {
-  if (!correu || !token) { dibuixa(); return; }
+  if (!correu || !acces) { dibuixa(); return; }
   carrega('llegir', [mode === 'pati' ? '@pati' : '']);
 }
 el('registre').onclick = () => canviaMode('registre');
@@ -351,10 +320,8 @@ el('refresca').onclick = () => carrega('llegir', [el('data').value]);
 el('data').onchange = () => el('data').value ? carrega('llegir', [el('data').value]) : actual();
 el('grup').onchange = dibuixa;
 el('cerca').oninput = dibuixa;
-el('connecta').onclick = connecta;
-el('surt').onclick = surt;
 el('reintenta').onclick = actual;
-dibuixa();
+actual();
 </script>
 </body>
 </html>
