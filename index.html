@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base target="_top">
+<style>
+:root{color-scheme:light;--text:#192f31;--muted:#526768;--line:#dce7e4;--green:#095d51;--paper:#fff;--red:#a01a30}
+*{box-sizing:border-box}body{margin:0;background:#f2f6f4;color:var(--text);font:16px/1.5 system-ui,sans-serif}
+header{background:#123a38;color:#fff;padding:2rem max(1rem,calc((100vw - 1100px)/2));padding-bottom:1.55rem}
+h1,h2,p{margin:0}h1{font-size:clamp(1.7rem,5vw,2.4rem);letter-spacing:-.04em}
+header p{color:#c3dfd8;margin-top:.25rem}
+main{max-width:1132px;margin:auto;padding:1.2rem 1rem 2rem}
+nav,.controls{display:flex;flex-wrap:wrap;gap:.55rem;align-items:end}
+nav{margin-bottom:1rem}
+button,input,select{font:inherit;color:inherit}
+button,input,select{border:1px solid #aebfba;border-radius:.6rem;background:#fff;padding:.55rem .75rem;min-height:44px}
+button{cursor:pointer;font-weight:650}button:hover:not(:disabled){background:#e5f1ed}
+button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:white}
+button[aria-pressed=true]:hover:not(:disabled){background:#084c42}
+button:disabled{opacity:.55;cursor:wait}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #147e91;outline-offset:2px}
+.controls{padding:1rem;background:#fff;border:1px solid var(--line);border-radius:.9rem}
+label{display:grid;gap:.18rem;font-size:.85rem;font-weight:650;color:var(--muted)}
+#sessio{margin-bottom:1rem}
+.creus,.botons{display:flex;justify-content:center;flex-wrap:wrap;gap:.3rem}
+.creus{min-height:1.55rem;font-size:1.2rem;font-weight:800}
+.botons{margin-top:.25rem}
+.botons button{min-width:44px;padding:.2rem;font-size:1.15rem}
+table{min-width:635px}
+tr.danger>*{background:#ffe3e8;color:#86182a}
+#identificacio{margin-bottom:.75rem}
+.summary{margin:1rem 0 .4rem;color:var(--muted)}
+#status{min-height:1.6rem;margin:.5rem 0;color:var(--muted)}
+#status.error{color:var(--red);font-weight:650}
+.table{overflow-x:auto;background:var(--paper);border:1px solid var(--line);border-radius:.9rem}
+table{width:100%;border-collapse:collapse;text-align:left}
+th,td{padding:.62rem;border-bottom:1px solid var(--line)}
+thead th{background:#e6efeb;color:#254443;font-size:.85rem}
+tbody tr:last-child>*{border-bottom:0}tbody th{min-width:130px}thead th:not(:first-child),td{text-align:center}
+.group{display:block;color:var(--muted);font-size:.8rem;font-weight:500}
+.danger{background:#fff0f2;color:#8e1328}.danger .group{color:#8e1328}
+.total{font-variant-numeric:tabular-nums;font-weight:750}
+.empty{padding:1rem}
+[hidden]{display:none!important}
+</style>
+<script src="https://accounts.google.com/gsi/client" defer></script>
+</head>
+<body>
+<header><h1>Registre de faltes</h1><p>Tres classes abans del pati i les tres últimes del dia lectiu anterior.</p></header>
+<main>
+<form id="identificacio" class="controls">
+  <label>Correu XTEC
+    <input id="correu" type="email" placeholder="nomusuari@xtec.cat" autocomplete="email" maxlength="254" required>
+  </label>
+  <button type="submit" id="desaCorreu">Desa el correu</button>
+</form>
+
+<div class="controls" id="sessio"><button id="connecta">Connecta amb Google Sheets</button><button id="reintenta" hidden>Torna a carregar el registre</button><button id="surt" hidden>Surt del registre</button></div>
+<nav id="vistes" hidden aria-label="Vistes">
+  <button id="registre" aria-pressed="true">Posar creus</button>
+  <button id="pati" aria-pressed="false">Llista del pati</button>
+</nav>
+<div class="controls" id="filtres" hidden>
+  <label>Data del pati<input type="date" id="data"></label>
+  <button id="actual">Cicle actual</button>
+  <label>Grup<select id="grup"><option value="">Tots</option></select></label>
+  <label>Cerca alumne<input type="search" id="cerca" placeholder="Nom o cognoms"></label>
+  <button id="refresca">Actualitza</button>
+</div>
+<p class="summary" id="resum"></p>
+<p id="status" role="status" aria-live="polite"></p>
+<div class="table" id="resultats" aria-label="Resultats"></div>
+</main>
+<script>
+const el = id => document.getElementById(id);
+let vista, ocupat = false, mode = 'registre', error = '';
+const diaCurt = data => data.slice(8, 10) + '/' + data.slice(5, 7);
+const normalitza = text => text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+
+// Omple aquests dos valors abans de publicar el fitxer.
+const CLIENT_OAUTH = 'ENGANXA_ID_CLIENT_OAUTH';
+const ID_IMPLEMENTACIO_API = 'ENGANXA_ID_IMPLEMENTACIO_API';
+const SCOPES = 'https://www.googleapis.com/auth/spreadsheets';
+
+let token = '';
+let caducitat = 0;
+let autoritzant = false;
+
+function connecta() {
+  error = '';
+  if (CLIENT_OAUTH.startsWith('ENGANXA_') || ID_IMPLEMENTACIO_API.startsWith('ENGANXA_')) {
+    error = 'Falten l’ID del client OAuth i l’ID de la implementació API. Revisa la configuració.';
+    dibuixa();
+    return;
+  }
+  if (!window.google?.accounts?.oauth2) {
+    error = 'No s’ha pogut carregar l’accés de Google. Torna a carregar la pàgina.';
+    dibuixa();
+    return;
+  }
+  const falla = missatge => {
+    autoritzant = false;
+    error = missatge;
+    dibuixa();
+  };
+  autoritzant = true;
+  dibuixa();
+
+  try {
+    const client = google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_OAUTH,
+      scope: SCOPES,
+      include_granted_scopes: false,
+      callback: resposta => {
+        if (resposta.error || !resposta.access_token ||
+            !google.accounts.oauth2.hasGrantedAllScopes(resposta, ...SCOPES.split(' '))) {
+          falla('Cal autoritzar l’accés a Google Sheets.');
+          return;
+        }
+        token = resposta.access_token;
+        caducitat = Date.now() + Number(resposta.expires_in) * 1000;
+        autoritzant = false;
+        actual();
+      },
+      error_callback: () => falla('No s’ha completat l’accés amb Google. Torna-ho a provar.')
+    });
+    client.requestAccessToken({ prompt: 'select_account' });
+  } catch {
+    falla('No s’ha pogut iniciar l’accés amb Google. Revisa el client OAuth i l’origen autoritzat.');
+  }
+}
+
+function surt() {
+  token = '';
+  caducitat = 0;
+  vista = undefined;
+  error = '';
+  el('data').value = '';
+  el('cerca').value = '';
+  el('grup').replaceChildren(new Option('Tots', ''));
+  dibuixa();
+}
+
+async function rpc(nom, ...args) {
+  if (!token || Date.now() >= caducitat) {
+    surt();
+    throw new Error('La sessió ha caducat. Torna a connectar-te amb Google.');
+  }
+
+  const url = 'https://script.googleapis.com/v1/scripts/' +
+    encodeURIComponent(ID_IMPLEMENTACIO_API) + ':run';
+  const resposta = await fetch(url, {
+    method: 'POST',
+    credentials: 'omit',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ function: nom, parameters: args, devMode: false })
+  });
+
+  if (resposta.status === 401) {
+    surt();
+    throw new Error('Google ha rebutjat la sessió. Torna a connectar-te.');
+  }
+
+  const dades = await resposta.json();
+  if (!resposta.ok || dades.error || !dades.response?.result) {
+    throw new Error(dades.error?.details?.[0]?.errorMessage ||
+      dades.error?.message || 'Google no ha retornat el registre.');
+  }
+  return dades.response.result;
+}
+
+const CLAU_CORREU = 'registre-faltes.correu-xtec';
+const correuValid = correu => correu.length <= 254 && /^[a-z0-9._%+-]+@xtec\.cat$/.test(correu);
+let correu = '';
+
+try {
+  const desat = (localStorage.getItem(CLAU_CORREU) || '').trim().toLowerCase();
+  if (correuValid(desat)) correu = desat;
+} catch {
+  // El navegador pot limitar l’emmagatzematge de pàgines incrustades.
+}
+
+el('correu').value = correu;
+el('correu').oninput = () => el('correu').setCustomValidity('');
+el('identificacio').onsubmit = esdeveniment => {
+  esdeveniment.preventDefault();
+  if (ocupat) return;
+
+  const nouCorreu = el('correu').value.trim().toLowerCase();
+  if (!correuValid(nouCorreu)) {
+    el('correu').setCustomValidity('Escriu un correu amb el format nomusuari@xtec.cat.');
+    el('correu').reportValidity();
+    return;
+  }
+
+  correu = nouCorreu;
+  el('correu').value = correu;
+  try {
+    localStorage.setItem(CLAU_CORREU, correu);
+  } catch {
+    // Conserva com a mínim el correu a la sessió actual.
+  }
+  vista = undefined;
+  error = '';
+  actual();
+};
+
+async function carrega(nom, args) {
+  if (ocupat || !correu) return;
+  ocupat = true;
+  error = '';
+  dibuixa();
+  try {
+    vista = await rpc(nom, ...args, correu);
+    el('data').value = vista.data;
+    const grup = el('grup').value;
+    const grups = [...new Set(vista.alumnes.map(a => a.grup).filter(Boolean))].sort();
+    el('grup').replaceChildren(new Option('Tots', ''), ...grups.map(g => new Option(g, g)));
+    if (grups.includes(grup)) el('grup').value = grup;
+  } catch (e) {
+    error = e.message || String(e);
+    if (nom === 'desar' && token) {
+      error += ' Actualitza la taula abans de tornar a prémer el botó.';
+    }
+    if (vista) el('data').value = vista.data;
+  } finally {
+    ocupat = false;
+    dibuixa();
+  }
+}
+
+function node(tag, text, classe) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (classe) element.className = classe;
+  return element;
+}
+
+function dibuixa() {
+  const esPati = mode === 'pati';
+  el('correu').disabled = ocupat;
+  el('desaCorreu').disabled = ocupat;
+  for (const id of ['registre', 'pati', 'data', 'actual', 'refresca']) el(id).disabled = ocupat;
+  el('registre').setAttribute('aria-pressed', !esPati);
+  el('pati').setAttribute('aria-pressed', esPati);
+  el('actual').textContent = esPati ? 'Pati actual' : 'Cicle actual';
+  el('status').classList.toggle('error', Boolean(error));
+  el('status').textContent = error || (ocupat ? 'Connectant amb el full…' : '');
+  el('connecta').disabled = autoritzant || ocupat || !correu;
+  el('connecta').hidden = Boolean(token);
+  el('surt').hidden = !token;
+  el('reintenta').hidden = !token || !correu || Boolean(vista);
+  el('reintenta').disabled = ocupat;
+  el('surt').disabled = ocupat;
+  el('vistes').hidden = !vista;
+  el('filtres').hidden = !vista;
+  el('resultats').hidden = !vista;
+  if (!vista) {
+    el('resum').textContent = '';
+    el('resultats').replaceChildren();
+    return;
+  }
+  el('resum').textContent = vista.professor + ' · Pati del ' + diaCurt(vista.data) + ' · Cicle del ' +
+    diaCurt(vista.anterior) + ' al ' + diaCurt(vista.data) + ' · Llindar de ' +
+    vista.llindar + (vista.llindar === 1 ? ' falta' : ' faltes');
+  const grup = el('grup').value;
+  const cerca = normalitza(el('cerca').value.trim());
+  let alumnes = vista.alumnes.filter(a => (!grup || grup === a.grup) && normalitza(a.nom).includes(cerca))
+    .map(a => {
+      const valors = vista.acumulats[a.id];
+      const categories = Array.isArray(valors) ? valors : [0, 0, 0, 0];
+      return { ...a, categories, propies: vista.propies?.[a.id] || [0, 0, 0, 0], total: categories.reduce((suma, n) => suma + n, 0) };
+    });
+  if (esPati) alumnes = alumnes.filter(a => a.total >= vista.llindar).sort((a, b) => b.total - a.total);
+  const taula = el('resultats');
+  taula.replaceChildren();
+  if (esPati && !ocupat && !error) el('status').textContent =
+    alumnes.length + (alumnes.length === 1 ? ' alumne ha' : ' alumnes han') + ' arribat al llindar.';
+  if (!alumnes.length) {
+    taula.append(node('p', esPati ? 'Cap alumne al llindar amb els filtres actuals.' : 'No hi ha alumnes amb aquests filtres.', 'empty'));
+    return;
+  }
+  const nomsProposats = ['Aixecar-se sense permís', 'Fer sorolls', 'Interrompre la classe', 'Parlar fora de torn'];
+  const nomsCategories = vista.categories.map((nom, i) =>
+    nom === 'Categoria ' + (i + 1) ? nomsProposats[i] : nom);
+  const table = node('table');
+  const thead = node('thead');
+  const cap = node('tr');
+  ['Alumne', ...nomsCategories].forEach(t => {
+    const th = node('th', t);
+    th.scope = 'col';
+    cap.append(th);
+  });
+  thead.append(cap);
+  const tbody = node('tbody');
+  alumnes.forEach(a => {
+    const fila = node('tr', undefined, a.total >= vista.llindar ? 'danger' : '');
+    const alumne = node('th', a.nom);
+    alumne.scope = 'row';
+    if (a.grup) alumne.append(node('span', a.grup, 'group'));
+    fila.append(alumne);
+    nomsCategories.forEach((nom, categoria) => {
+      const td = node('td');
+      const quantitat = a.categories[categoria];
+      const creus = node('div', undefined, 'creus');
+      creus.setAttribute('role', 'img');
+      creus.setAttribute('aria-label', nom + ': ' + quantitat + ' faltes');
+      for (let i = 0; i < quantitat; i++) {
+        const creu = node('span', '✕');
+        creu.setAttribute('aria-hidden', 'true');
+        creus.append(creu);
+      }
+      td.append(creus);
+      if (!esPati) {
+        const botons = node('div', undefined, 'botons');
+        for (const canvi of [1, -1]) {
+          const boto = node('button', canvi === 1 ? '+' : '−');
+          boto.disabled = ocupat || (canvi === -1 && a.propies[categoria] === 0);
+          if (canvi === -1) boto.title = 'Retira una creu del correu indicat';
+          boto.setAttribute('aria-label',
+            (canvi === 1 ? 'Afegeix' : 'Retira') + ' una falta de ' + nom + ' a ' + a.nom);
+          boto.onclick = () => carrega('desar', [vista.data, a.id, categoria, canvi]);
+          botons.append(boto);
+        }
+        td.append(botons);
+      }
+      fila.append(td);
+    });
+    tbody.append(fila);
+  });
+  table.append(thead, tbody);
+  taula.append(table);
+}
+
+function canviaMode(nou) {
+  if (mode === nou) return;
+  mode = nou;
+  actual();
+}
+function actual() {
+  if (!correu || !token) { dibuixa(); return; }
+  carrega('llegir', [mode === 'pati' ? '@pati' : '']);
+}
+el('registre').onclick = () => canviaMode('registre');
+el('pati').onclick = () => canviaMode('pati');
+el('actual').onclick = actual;
+el('refresca').onclick = () => carrega('llegir', [el('data').value]);
+el('data').onchange = () => el('data').value ? carrega('llegir', [el('data').value]) : actual();
+el('grup').onchange = dibuixa;
+el('cerca').oninput = dibuixa;
+el('connecta').onclick = connecta;
+el('surt').onclick = surt;
+el('reintenta').onclick = actual;
+dibuixa();
+</script>
+</body>
+</html>
