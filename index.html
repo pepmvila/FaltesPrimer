@@ -97,7 +97,7 @@ tbody tr:last-child>*{border-bottom:0}tbody th{min-width:130px}thead th:not(:fir
 <script>
 const el = id => document.getElementById(id);
 let vista, ocupat = false, mode = 'registre', error = '';
-const diaCurt = data => data.slice(8, 10) + '/' + data.slice(5, 7);
+const diaCurt = data => data.slice(8, 10) + '/' + data.slice(5, 7) + '/' + data.slice(0, 4);
 const normalitza = text => text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
 // Si Google et dona un altre /exec en publicar, substitueix aquesta adreça.
@@ -267,7 +267,8 @@ function dibuixa() {
   const taula = el('resultats');
   taula.replaceChildren();
   if (esPati && !ocupat && !error) el('status').textContent =
-    alumnes.length + (alumnes.length === 1 ? ' alumne ha' : ' alumnes han') + ' arribat al llindar.';
+    alumnes.length + (alumnes.length === 1 ? ' alumne ha' : ' alumnes han') +
+    ' arribat al llindar per al pati del ' + diaCurt(vista.data) + (grup || cerca ? ' amb els filtres actuals.' : '.');
   if (!alumnes.length) {
     taula.append(node('p', esPati ? 'Cap alumne al llindar amb els filtres actuals.' : 'No hi ha alumnes amb aquests filtres.', 'empty'));
     return;
@@ -320,7 +321,8 @@ function dibuixa() {
 function canviaMode(nou) {
   if (mode === nou) return;
   mode = nou;
-  actual();
+  if (vista) carrega('llegir', [vista.data]);
+  else actual();
 }
 function actual() {
   if (!correu || !acces) { dibuixa(); return; }
@@ -329,7 +331,12 @@ function actual() {
 el('registre').onclick = () => canviaMode('registre');
 el('pati').onclick = () => canviaMode('pati');
 el('actual').onclick = actual;
-el('refresca').onclick = () => carrega('llegir', [el('data').value]);
+el('refresca').onclick = refrescaDataVisible;
+function refrescaDataVisible() {
+  if (!document.hidden && vista && !ocupat) carrega('llegir', [vista.data]);
+}
+window.addEventListener('focus', refrescaDataVisible);
+window.setInterval(refrescaDataVisible, 30000);
 el('data').onchange = () => el('data').value ? carrega('llegir', [el('data').value]) : actual();
 el('grup').onchange = dibuixa;
 el('cerca').oninput = dibuixa;
