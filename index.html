@@ -23,21 +23,32 @@ button:disabled{opacity:.55;cursor:wait}button:focus-visible,input:focus-visible
 .controls{padding:1rem;background:#fff;border:1px solid var(--line);border-radius:.9rem}
 label{display:grid;gap:.18rem;font-size:.85rem;font-weight:650;color:var(--muted)}
 #sessio{margin-bottom:1rem}
-.botons,.creus-principals,.creus-extres{
-  display:flex;justify-content:center;align-items:center;gap:.3rem
+td.categoria-faltes{min-width:132px}
+.categoria-edicio{
+  display:grid;grid-template-columns:minmax(0,1fr) 24px;align-items:center;gap:.45rem
 }
-.creus-principals .creu{
-  display:grid;place-items:center;width:1.65rem;height:1.65rem;
-  font-size:1.15rem;font-weight:800;line-height:1
+.creus-principals,.creus-extres{display:flex;justify-content:center;align-items:center;gap:.22rem}
+.creu{
+  position:relative;display:block;flex:none;width:1.55rem;height:1.55rem;border-radius:.42rem;
+  font-size:0
 }
-.creu-buida{color:#5c716c;border:1px dashed #82948d;border-radius:.3rem}
-.creu-marcada{color:#a11632}
-.creus-extres{flex-wrap:wrap;max-width:8rem;margin:.18rem auto 0;gap:.08rem .3rem}
-.creus-extres .creu{font-size:.77rem;font-weight:800;line-height:1}
-tr.danger .creu-buida{color:#725a61;border-color:#967a83}
-.botons{margin-top:.25rem}
-.botons button{min-width:44px;padding:.2rem;font-size:1.15rem}
-table{min-width:635px}
+.creu::before,.creu::after{
+  content:"";position:absolute;inset:50% auto auto 50%;width:48%;height:2px;
+  border-radius:2px;background:currentColor;transform:translate(-50%,-50%) rotate(45deg)
+}
+.creu::after{transform:translate(-50%,-50%) rotate(-45deg)}
+.creu-buida{background:#f4f7f6;color:#627971;border:1px dashed #91a49c}
+.creu-marcada{background:#a81d37;color:#fff;box-shadow:0 1px 2px #6b0d2733}
+.creus-extres{flex-wrap:wrap;max-width:5.4rem;margin:.24rem auto 0;gap:.16rem}
+.creus-extres .creu{width:.9rem;height:.9rem;border-radius:.25rem}
+.creus-extres .creu::before,.creus-extres .creu::after{height:1.5px}
+tr.danger .creu-buida{background:#fff4f6;color:#79616a;border-color:#a78c94}
+.botons{display:grid;grid-template-columns:24px;gap:2px}
+.botons button{
+  display:grid;place-items:center;min-height:24px;width:24px;padding:0;
+  border-radius:.3rem;font-size:.95rem;line-height:1
+}
+.botons button:disabled{opacity:.42}
 tr.danger>*{background:#ffe3e8;color:#86182a}
 #identificacio{margin-bottom:.75rem}
 .summary{margin:1rem 0 .4rem;color:var(--muted)}
@@ -252,7 +263,7 @@ function dibuixa() {
       const categories = Array.isArray(valors) ? valors : [0, 0, 0, 0];
       return { ...a, categories, propies: vista.propies?.[a.id] || [0, 0, 0, 0], total: categories.reduce((suma, n) => suma + n, 0) };
     });
-  if (esPati) alumnes = alumnes.filter(a => a.total >= vista.llindar).sort((a, b) => b.total - a.total);
+  if (esPati) alumnes = alumnes.filter(a => a.total >= vista.llindar);
   const taula = el('resultats');
   taula.replaceChildren();
   if (esPati && !ocupat && !error) el('status').textContent =
@@ -281,8 +292,9 @@ function dibuixa() {
     if (a.grup) alumne.append(node('span', a.grup, 'group'));
     fila.append(alumne);
     nomsCategories.forEach((nom, categoria) => {
-      const td = node('td');
-      td.append(dibuixaCreus(nom, a.categories[categoria]));
+      const td = node('td', undefined, 'categoria-faltes');
+      const contingut = node('div', undefined, esPati ? '' : 'categoria-edicio');
+      contingut.append(dibuixaCreus(nom, a.categories[categoria]));
       if (!esPati) {
         const botons = node('div', undefined, 'botons');
         for (const canvi of [1, -1]) {
@@ -294,8 +306,9 @@ function dibuixa() {
           boto.onclick = () => carrega('desar', [vista.data, a.id, categoria, canvi]);
           botons.append(boto);
         }
-        td.append(botons);
+        contingut.append(botons);
       }
+      td.append(contingut);
       fila.append(td);
     });
     tbody.append(fila);
